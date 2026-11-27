@@ -1,0 +1,500 @@
+---
+title: "APM1110-FA9"
+author: "Jasmine Diche"
+date: "2026-11-27"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 4.5
+)
+```
+
+---
+
+# Introduction
+
+This report investigates foundational multivariate probability concepts from **Module 7** of *APM1110: Probability and Probability Distributions* using Monte Carlo simulation in R. Specifically, we examine:
+
+1. **Stochastic Independence:** Evaluating whether two discrete random variables satisfy the factorization criterion $p_{X,Y}(x, y) = p_X(x)p_Y(y)$ across their joint support.
+2. **Sums of Independent Random Variables:** Demonstrating the additivity of expectation ($E[X + Y] = E[X] + E[Y]$), additivity of variance under zero covariance ($\text{Var}(X + Y) = \text{Var}(X) + \text{Var}(Y)$), and the reproductive property of independent normal random variables.
+3. **Conditional Distributions (Discrete Case):** Deriving joint, marginal, and conditional probability mass functions ($p_{X \mid Y}(x \mid y) = p_{X,Y}(x, y) / p_Y(y)$) and showing how conditioning alters probability mass when variables are dependent.
+4. **Conditional Distributions (Continuous Case):** Analyzing joint bivariate normal densities, kernel-estimated marginal densities, and conditional density slices ($f_{X \mid Y}(x \mid y) = f_{X,Y}(x, y) / f_Y(y)$).
+
+---
+
+# Dataset Description
+
+Rather than relying on observational data where exact theoretical parameters are unknown, this study uses **synthetic datasets generated via R's pseudo-random number generators** (`rbinom` and `rnorm`). Controlled simulation allows direct comparison between finite-sample empirical estimates and exact analytical benchmarks. Fixed random seeds (`set.seed()`) ensure full reproducibility across runs.
+
+```{r simulation-overview}
+design_table <- data.frame(
+  Section = c(
+    "3. Stochastic Independence",
+    "4. Sums of Independent RVs",
+    "5. Discrete Conditional",
+    "6. Continuous Conditional"
+  ),
+  Sample_Size = c("N = 10,000", "N = 10,000", "N = 10,000", "N = 10,000"),
+  Distribution_Specification = c(
+    "X ~ Bernoulli(0.40), Y ~ Binomial(2, 0.50) [Independent]",
+    "X ~ N(50, 8^2), Y ~ N(30, 6^2) [Independent]",
+    "Y ~ Binomial(2, 0.50); X | Y=y ~ Bernoulli(0.30 + 0.25y)",
+    "(X, Y) ~ Bivariate Normal(mu_X=75, mu_Y=4, sd_X=10, sd_Y=1, rho=0.75)"
+  ),
+  R_Functions = c("rbinom()", "rnorm()", "rbinom()", "rnorm()"),
+  Seed = c(42, 1110, 2026, 2026)
+)
+
+knitr::kable(
+  design_table,
+  col.names = c("Report Section", "Sample Size", "Probability Model & Parameters", "R Generator", "Seed"),
+  caption = "Summary of Simulation Design Across Analytical Modules"
+)
+```
+
+---
+
+# Stochastic Independence
+
+## a) Variable Description and Data Generation
+
+We simulate $N = 10,000$ independent user sessions on an online learning portal (`set.seed(42)`):
+
+* **$X$ (Practice Quiz Reminder Shown):** A binary discrete random variable with support $S_X = \{0, 1\}$, generated from a **Bernoulli distribution** (`rbinom` with `size = 1`):
+  $$X \sim \text{Bernoulli}(p = 0.40), \qquad p_X(x) = 0.40^x (0.60)^{1-x}, \; x \in \{0, 1\}$$
+* **$Y$ (Optional Bonus Problems Attempted):** A discrete count variable with support $S_Y = \{0, 1, 2\}$, generated **independently** of $X$ from a **Binomial distribution**:
+  $$Y \sim \text{Binomial}(n = 2, p = 0.50), \qquad p_Y(y) = \binom{2}{y}(0.50)^2, \; y \in \{0, 1, 2\}$$
+
+```{r part1-generate}
+set.seed(42)
+N1 <- 10000
+
+X1 <- rbinom(N1, size = 1, prob = 0.40)
+Y1 <- rbinom(N1, size = 2, prob = 0.50)
+
+knitr::kable(
+  head(data.frame(Session = 1:N1, X = X1, Y = Y1)),
+  caption = "First 6 Simulated Observations for Independence Analysis"
+)
+```
+
+## b) Numerical and Graphical Examination of the Relationship
+
+If $X$ and $Y$ are independent, the conditional distribution of $Y$ given $X = x$ should remain invariant across values of $X$, and statistical association measures should be indistinguishable from zero.
+
+```{r part1-relationship, fig.cap="Conditional Distributions of Y Given X = 0 and X = 1"}
+joint_counts1 <- table(X = X1, Y = Y1)
+
+# Conditional distributions P(Y = y | X = x)
+cond_Y_given_X1 <- prop.table(joint_counts1, margin = 1)
+knitr::kable(
+  round(cond_Y_given_X1, 4),
+  caption = "Conditional Probability Mass Function P(Y = y | X = x)"
+)
+
+# Pearson correlation and Chi-square test of independence
+cor_test1 <- cor.test(X1, Y1)
+chisq_test1 <- chisq.test(joint_counts1)
+
+cat(sprintf("Pearson correlation: r = %.4f (p = %.4f)\n", cor_test1$estimate, cor_test1$p.value))
+cat(sprintf("Chi-square test: X^2 = %.4f, df = %d, p = %.4f\n",
+            chisq_test1$statistic, chisq_test1$parameter, chisq_test1$p.value))
+
+# Grouped barplot comparing conditional distributions
+barplot(
+  cond_Y_given_X1,
+  beside = TRUE,
+  col = c("lightpink", "orange"),
+  ylim = c(0, 0.65),
+  main = "Conditional PMF P(Y = y | X = x) Across Levels of X",
+  xlab = "Number of Bonus Problems Attempted (Y)",
+  ylab = "Conditional Probability",
+  legend.text = c("X = 0 (No Reminder)", "X = 1 (Reminder Shown)"),
+  args.legend = list(x = "topright", bty = "n")
+)
+```
+
+The bar heights for $X = 0$ and $X = 1$ are nearly identical across $Y \in \{0, 1, 2\}$. Both the sample correlation ($r \approx -0.0044, \, p = 0.6567$) and the Pearson chi-square test ($\chi^2 = 0.2688, \, \text{df} = 2, \, p = 0.8743$) indicate no statistically significant association.
+
+## c) Joint and Marginal Probability Mass Functions
+
+The empirical joint PMF is $p_{X,Y}(x, y) = \frac{\text{Count}(X = x, Y = y)}{N}$, and the marginal PMFs are $p_X(x) = \sum_y p_{X,Y}(x, y)$ and $p_Y(y) = \sum_x p_{X,Y}(x, y)$.
+
+```{r part1-pmfs}
+joint_pmf1 <- prop.table(joint_counts1)
+marg_X1 <- margin.table(joint_pmf1, 1)
+marg_Y1 <- margin.table(joint_pmf1, 2)
+
+joint_table1 <- addmargins(joint_pmf1)
+rownames(joint_table1) <- c("X = 0", "X = 1", "Marginal p_Y(y)")
+colnames(joint_table1) <- c("Y = 0", "Y = 1", "Y = 2", "Marginal p_X(x)")
+
+knitr::kable(
+  round(joint_table1, 4),
+  caption = "Empirical Joint PMF and Marginal PMFs of X and Y"
+)
+```
+
+## d) Evaluation via the Factorization Criterion
+
+In Module 7, discrete random variables $X$ and $Y$ are **stochastically independent** if and only if:
+$$p_{X,Y}(x, y) = p_X(x)\,p_Y(y) \quad \forall \, (x, y) \in S_X \times S_Y$$
+
+```{r part1-factorization}
+expected_pmf1 <- outer(marg_X1, marg_Y1)
+abs_diff1 <- abs(joint_pmf1 - expected_pmf1)
+
+factor_df1 <- data.frame(
+  Pair = c("(0, 0)", "(0, 1)", "(0, 2)", "(1, 0)", "(1, 1)", "(1, 2)"),
+  Observed_Joint = round(as.vector(t(joint_pmf1)), 4),
+  Product_Marginals = round(as.vector(t(expected_pmf1)), 4),
+  Absolute_Difference = round(as.vector(t(abs_diff1)), 4)
+)
+
+knitr::kable(
+  factor_df1,
+  col.names = c("Pair (x, y)", "Observed p_{X,Y}(x, y)", "Product p_X(x)p_Y(y)", "|Difference|"),
+  caption = "Factorization Criterion Verification Across All Joint Support Pairs"
+)
+cat("Maximum absolute difference across all cells:", round(max(abs_diff1), 4), "\n")
+```
+
+**Interpretation:** Across all six cells in $S_X \times S_Y$, the maximum deviation between $p_{X,Y}(x, y)$ and $p_X(x)p_Y(y)$ is $0.0011$ ($0.11\%$), attributable purely to finite-sample Monte Carlo noise. Because the factorization criterion holds across the entire joint support, $X$ and $Y$ are reasonably considered stochastically independent.
+
+---
+
+# Sums of Independent Random Variables
+
+## a) Specification of Probability Distributions and Parameters
+
+Consider two independent continuous random variables representing processing latencies (in milliseconds) for two sequential web microservices:
+
+* **$X$ (Authentication Service Latency):** $X \sim \mathcal{N}(\mu_X = 50, \, \sigma_X^2 = 64)$ (so $\sigma_X = 8\text{ ms}$).
+* **$Y$ (Database Query Latency):** $Y \sim \mathcal{N}(\mu_Y = 30, \, \sigma_Y^2 = 36)$ (so $\sigma_Y = 6\text{ ms}$), independent of $X$.
+
+By the reproductive property of independent normal random variables (via moment-generating functions $M_S(t) = M_X(t)M_Y(t)$), their sum $S = X + Y$ follows:
+$$S = X + Y \sim \mathcal{N}(\mu_S = 50 + 30 = 80, \; \sigma_S^2 = 64 + 36 = 100)$$
+with theoretical standard deviation $\sigma_S = \sqrt{100} = 10\text{ ms}$.
+
+## b) Independent Data Generation in R ($N = 10,000$)
+
+```{r part2-generate}
+set.seed(1110)
+N2 <- 10000
+
+mu_X2 <- 50; sd_X2 <- 8
+mu_Y2 <- 30; sd_Y2 <- 6
+
+X2 <- rnorm(N2, mean = mu_X2, sd = sd_X2)
+Y2 <- rnorm(N2, mean = mu_Y2, sd = sd_Y2)
+
+cat("Empirical correlation between X and Y:", round(cor(X2, Y2), 4), "\n")
+```
+
+## c) Construction and Distribution Plot of $S = X + Y$
+
+```{r part2-plot, fig.cap="Density Histogram of S = X + Y Overlaid with Theoretical N(80, 100) PDF"}
+S <- X2 + Y2
+mu_S <- mu_X2 + mu_Y2
+sd_S <- sqrt(sd_X2^2 + sd_Y2^2)
+
+hist(
+  S,
+  breaks = 45,
+  freq = FALSE,
+  col = "#AED6F1",
+  border = "white",
+  main = "Empirical Distribution of S = X + Y vs. Theoretical N(80, 100) PDF",
+  xlab = "S = X + Y (Total Latency in ms)",
+  ylab = "Probability Density",
+  xlim = c(40, 120),
+  ylim = c(0, 0.045)
+)
+
+curve(dnorm(x, mean = mu_S, sd = sd_S), from = 40, to = 120, col = "#C0392B", lwd = 2.5, add = TRUE)
+abline(v = mu_S, col = "#1F618D", lty = 2, lwd = 2)
+
+legend(
+  "topright",
+  legend = c("Empirical Density (N = 10,000)", "Theoretical PDF: N(80, 100)", "Theoretical Mean (80)"),
+  fill = c("#AED6F1", NA, NA),
+  border = c("white", NA, NA),
+  lty = c(NA, 1, 2),
+  lwd = c(NA, 2.5, 2),
+  col = c(NA, "#C0392B", "#1F618D"),
+  bty = "n"
+)
+```
+
+## d) Comparison of Theoretical and Simulated Moments of $S$
+
+```{r part2-moments}
+theo_E_S <- mu_X2 + mu_Y2
+theo_Var_S <- sd_X2^2 + sd_Y2^2
+
+emp_E_S <- mean(S)
+emp_Var_S <- var(S)
+emp_Cov2 <- cov(X2, Y2)
+
+moment_table2 <- data.frame(
+  Parameter = c("Expected Value E(S)", "Variance Var(S)", "Standard Deviation SD(S)"),
+  Theoretical = c(theo_E_S, theo_Var_S, sd_S),
+  Simulated = round(c(emp_E_S, emp_Var_S, sd(S)), 4),
+  Absolute_Error = round(abs(c(theo_E_S - emp_E_S, theo_Var_S - emp_Var_S, sd_S - sd(S))), 4)
+)
+
+knitr::kable(
+  moment_table2,
+  caption = "Comparison of Theoretical and Simulated Moments of S = X + Y"
+)
+cat("Sample Covariance Cov(X, Y):", round(emp_Cov2, 4), "\n")
+```
+
+**Interpretation:** The empirical histogram of $S$ closely matches the bell-shaped $\mathcal{N}(80, 100)$ curve, and the simulated moments align tightly with $E(S) = E(X) + E(Y) = 80$ and $\text{Var}(S) = \text{Var}(X) + \text{Var}(Y) = 100$. Because $X$ and $Y$ are independent ($\widehat{\text{Cov}}(X, Y) \approx 0$), the cross-covariance term $2\text{Cov}(X, Y)$ vanishes, confirming the variance-addition law for independent random variables.
+
+---
+
+# Conditional Distributions – Discrete Case
+
+To demonstrate how conditioning alters a distribution when variables are **dependent**, we simulate $N = 10,000$ student outcomes (`set.seed(2026)`):
+
+* **$Y \in \{0, 1, 2\}$ (Study Group Sessions Attended):** $Y \sim \text{Binomial}(n = 2, p = 0.50)$.
+* **$X \in \{0, 1\}$ (Quiz Pass Indicator):** Generated conditionally on $Y$ via $X \mid Y = y \sim \text{Bernoulli}(0.30 + 0.25y)$, so $P(X = 1 \mid Y = 0) = 0.30$, $P(X = 1 \mid Y = 1) = 0.55$, and $P(X = 1 \mid Y = 2) = 0.80$.
+
+```{r part3-simulate}
+set.seed(2026)
+N3 <- 10000
+
+Y3 <- rbinom(N3, size = 2, prob = 0.50)
+X3 <- rbinom(N3, size = 1, prob = 0.30 + 0.25 * Y3)
+```
+
+## a) Joint Probability Distribution and b) Marginal Distributions
+
+```{r part3-joint-marginal}
+joint_counts3 <- table(X = X3, Y = Y3)
+joint_pmf3 <- prop.table(joint_counts3)
+marg_X3 <- margin.table(joint_pmf3, 1)
+marg_Y3 <- margin.table(joint_pmf3, 2)
+
+joint_table3 <- addmargins(joint_pmf3)
+rownames(joint_table3) <- c("X = 0 (Fail)", "X = 1 (Pass)", "Marginal p_Y(y)")
+colnames(joint_table3) <- c("Y = 0", "Y = 1", "Y = 2", "Marginal p_X(x)")
+
+knitr::kable(
+  round(joint_table3, 4),
+  caption = "Joint PMF p_{X,Y}(x, y) and Marginal PMFs p_X(x) and p_Y(y)"
+)
+```
+
+## c) Conditional Probability Distribution of $X$ Given $Y = 2$
+
+Using the Module 7 definition $p_{X \mid Y}(x \mid y) = \frac{p_{X,Y}(x, y)}{p_Y(y)}$ for $p_Y(y) > 0$, we compute $p_{X \mid Y}(x \mid 2)$ and compare it across all conditioning levels $y \in \{0, 1, 2\}$.
+
+```{r part3-conditional, fig.cap="Marginal Distribution of X vs. Conditional Distributions Given Y = y"}
+cond_X_given_Y3 <- prop.table(joint_counts3, margin = 2)
+
+cond_Y2_table <- data.frame(
+  X = c("X = 0 (Fail)", "X = 1 (Pass)"),
+  Joint_PMF = round(as.numeric(joint_pmf3[, "2"]), 4),
+  Marginal_Y2 = round(rep(as.numeric(marg_Y3["2"]), 2), 4),
+  Empirical_Cond = round(as.numeric(cond_X_given_Y3[, "2"]), 4),
+  Theoretical_Cond = c(0.20, 0.80)
+)
+
+knitr::kable(
+  cond_Y2_table,
+  col.names = c("Outcome X", "p_{X,Y}(x, 2)", "p_Y(2)", "Empirical p_{X|Y}(x | 2)", "Theoretical p_{X|Y}(x | 2)"),
+  caption = "Conditional Probability Distribution of X Given Y = 2"
+)
+
+comp_mat3 <- rbind(
+  "Marginal p_X(x)" = as.numeric(marg_X3),
+  "P(X | Y = 0)"    = as.numeric(cond_X_given_Y3[, "0"]),
+  "P(X | Y = 1)"    = as.numeric(cond_X_given_Y3[, "1"]),
+  "P(X | Y = 2)"    = as.numeric(cond_X_given_Y3[, "2"])
+)
+colnames(comp_mat3) <- c("X = 0 (Fail)", "X = 1 (Pass)")
+
+barplot(
+  t(comp_mat3),
+  beside = TRUE,
+  col = c("yellow", "darkgreen"),
+  ylim = c(0, 1.0),
+  main = "Marginal PMF of X vs. Conditional PMFs p_{X|Y}(x | y)",
+  ylab = "Probability",
+  legend.text = TRUE,
+  args.legend = list(x = "topright", bty = "n")
+)
+```
+
+## d) Interpretation
+
+Unconditionally, the marginal pass rate is $p_X(1) \approx 0.55$. However, conditioning on **$Y = 2$** shifts the probability mass substantially toward passing ($p_{X \mid Y}(1 \mid 2) \approx 0.80$, $p_{X \mid Y}(0 \mid 2) \approx 0.20$), whereas conditioning on **$Y = 0$** lowers the pass probability to $p_{X \mid Y}(1 \mid 0) \approx 0.30$. Because $p_{X \mid Y}(x \mid y) \neq p_X(x)$, knowing $Y$ updates the probability distribution of $X$, demonstrating stochastic dependence.
+
+---
+
+# Conditional Distributions – Continuous Case
+
+## a) Generation and Description of Continuous Random Variables $X$ and $Y$
+
+We simulate $N = 10,000$ observations from a **bivariate normal distribution** (`set.seed(2026)`):
+
+* **$Y$ (Daily Study Hours):** $Y \sim \mathcal{N}(\mu_Y = 4.0, \, \sigma_Y^2 = 1.0)$.
+* **$X$ (Exam Score Percentage):** Marginal distribution $X \sim \mathcal{N}(\mu_X = 75.0, \, \sigma_X^2 = 100.0)$ with correlation $\rho = 0.75$, generated via:
+  $$X \mid Y = y \sim \mathcal{N}\!\left(75.0 + 7.5(y - 4.0), \; 43.75\right)$$
+
+```{r part4-simulate}
+set.seed(2026)
+N4 <- 10000
+
+mu_Y4 <- 4.0;  sd_Y4 <- 1.0
+mu_X4 <- 75.0; sd_X4 <- 10.0
+rho4  <- 0.75
+
+Y4 <- rnorm(N4, mean = mu_Y4, sd = sd_Y4)
+X4 <- rnorm(N4, mean = mu_X4 + rho4 * (sd_X4 / sd_Y4) * (Y4 - mu_Y4), sd = sd_X4 * sqrt(1 - rho4^2))
+
+cont_summary4 <- data.frame(
+  Variable = c("X (Exam Score)", "Y (Study Hours)"),
+  Theoretical_Mean = c(mu_X4, mu_Y4),
+  Sample_Mean = round(c(mean(X4), mean(Y4)), 4),
+  Theoretical_SD = c(sd_X4, sd_Y4),
+  Sample_SD = round(c(sd(X4), sd(Y4)), 4)
+)
+
+knitr::kable(
+  cont_summary4,
+  caption = "Summary Characteristics of Simulated Continuous Variables X and Y"
+)
+```
+
+## b) Marginal and Joint Distribution Visualizations
+
+```{r part4-joint-marginal, fig.height=4.5, fig.width=9, fig.cap="Marginal Distributions and Joint Bivariate Normal Contours"}
+par(mfrow = c(1, 3), mar = c(4.5, 4.2, 3, 1))
+
+# Marginal X
+hist(X4, breaks = 35, freq = FALSE, col = "#D6EAF8", border = "white",
+     main = "Marginal f_X(x)", xlab = "X (Exam Score)", ylab = "Density")
+lines(density(X4), col = "#1B4F72", lwd = 2)
+curve(dnorm(x, mu_X4, sd_X4), col = "#C0392B", lwd = 2, lty = 2, add = TRUE)
+
+# Marginal Y
+hist(Y4, breaks = 35, freq = FALSE, col = "#D5F5E3", border = "white",
+     main = "Marginal f_Y(y)", xlab = "Y (Study Hours)", ylab = "Density")
+lines(density(Y4), col = "#145A32", lwd = 2)
+curve(dnorm(x, mu_Y4, sd_Y4), col = "#C0392B", lwd = 2, lty = 2, add = TRUE)
+
+# Joint scatter with contours and conditioning slice
+plot(Y4[1:2000], X4[1:2000], pch = 16, cex = 0.5, col = rgb(0.18, 0.45, 0.71, 0.25),
+     main = "Joint f_{X,Y}(x, y) & Slice", xlab = "Y (Study Hours)", ylab = "X (Exam Score)",
+     xlim = c(0.5, 7.5), ylim = c(40, 110))
+
+y_grid <- seq(0.5, 7.5, length.out = 70)
+x_grid <- seq(40, 110, length.out = 70)
+z_mat <- outer(y_grid, x_grid, function(y, x) {
+  zx <- (x - mu_X4) / sd_X4
+  zy <- (y - mu_Y4) / sd_Y4
+  exp(-0.5 / (1 - rho4^2) * (zx^2 - 2 * rho4 * zx * zy + zy^2)) /
+    (2 * pi * sd_X4 * sd_Y4 * sqrt(1 - rho4^2))
+})
+contour(y_grid, x_grid, z_mat, add = TRUE, col = "#C0392B", lwd = 1.5, nlevels = 6)
+abline(v = c(5.35, 5.65), col = "#D35400", lty = 2, lwd = 2)
+
+par(mfrow = c(1, 1))
+```
+
+## c) Empirical Conditional Distribution of $X$ Given an Interval of $Y$
+
+Because $P(Y = y_0) = 0$ for continuous variables, we approximate $X \mid Y = 5.5$ by filtering observations inside the narrow interval $Y \in [5.35, 5.65]$ and comparing the empirical density against the theoretical conditional density $\mathcal{N}(86.25, 43.75)$ and the unconditional marginal density $\mathcal{N}(75.0, 100.0)$.
+
+```{r part4-conditional, fig.cap="Unconditional Marginal f_X(x) vs. Empirical and Theoretical Conditional Density f_{X|Y}(x | Y ≈ 5.5)"}
+X4_slice <- X4[Y4 >= 5.35 & Y4 <= 5.65]
+
+y_star <- 5.5
+theo_cond_mean4 <- mu_X4 + rho4 * (sd_X4 / sd_Y4) * (y_star - mu_Y4)
+theo_cond_sd4   <- sd_X4 * sqrt(1 - rho4^2)
+
+cond_table4 <- data.frame(
+  Distribution = c(
+    "Unconditional Marginal f_X(x)",
+    "Empirical Conditional (Y in [5.35, 5.65])",
+    "Theoretical Conditional f_{X|Y}(x | 5.5)"
+  ),
+  Mean = round(c(mean(X4), mean(X4_slice), theo_cond_mean4), 4),
+  Variance = round(c(var(X4), var(X4_slice), theo_cond_sd4^2), 4),
+  SD = round(c(sd(X4), sd(X4_slice), theo_cond_sd4), 4)
+)
+
+knitr::kable(
+  cond_table4,
+  caption = "Comparison of Marginal and Conditional Moments of X Given Y ≈ 5.5"
+)
+
+hist(
+  X4_slice,
+  breaks = 20,
+  freq = FALSE,
+  col = rgb(0.90, 0.49, 0.13, 0.35),
+  border = "white",
+  xlim = c(40, 115),
+  ylim = c(0, 0.075),
+  main = "Marginal Density f_X(x) vs. Conditional Density f_{X|Y}(x | Y ≈ 5.5)",
+  xlab = "X (Exam Score)",
+  ylab = "Probability Density"
+)
+
+lines(density(X4_slice), col = "#D35400", lwd = 2.5)
+curve(dnorm(x, theo_cond_mean4, theo_cond_sd4), from = 40, to = 115, col = "#C0392B", lwd = 2.5, lty = 2, add = TRUE)
+curve(dnorm(x, mu_X4, sd_X4), from = 40, to = 115, col = "#2874A6", lwd = 2.5, lty = 3, add = TRUE)
+
+legend(
+  "topleft",
+  legend = c(
+    "Empirical Conditional Histogram (Y in [5.35, 5.65])",
+    "Empirical Conditional KDE",
+    "Theoretical f_{X|Y}(x | 5.5): N(86.25, 43.75)",
+    "Unconditional Marginal f_X(x): N(75.0, 100.0)"
+  ),
+  fill = c(rgb(0.90, 0.49, 0.13, 0.35), NA, NA, NA),
+  border = c("white", NA, NA, NA),
+  lty = c(NA, 1, 2, 3),
+  lwd = c(NA, 2.5, 2.5, 2.5),
+  col = c(NA, "#D35400", "#C0392B", "#2874A6"),
+  bty = "n",
+  cex = 0.85
+)
+```
+
+## d) Interpretation Related to $f_{X \mid Y}(x \mid y) = \frac{f_{X,Y}(x, y)}{f_Y(y)}$
+
+The continuous conditional density $f_{X \mid Y}(x \mid y) = \frac{f_{X,Y}(x, y)}{f_Y(y)}$ takes a vertical slice of the joint density $f_{X,Y}(x, y)$ at $Y = y$ and normalizes it by the marginal density $f_Y(y)$ so that it integrates to $1$. Conditioning on $Y \approx 5.5$ produces two distinct changes:
+
+1. **Location Shift:** Because $\rho = 0.75 > 0$, conditioning on above-average study hours ($y = 5.5 > 4.0$) shifts the expected exam score upward from $\mu_X = 75.0$ to $\mu_{X \mid 5.5} = 86.25$.
+2. **Variance Reduction:** Conditioning incorporates information from $Y$, reducing variance from $\sigma_X^2 = 100.0$ to $\sigma_X^2(1 - \rho^2) = 43.75$ ($\sigma_{X \mid Y} \approx 6.61$), creating a narrower, sharper density curve. Had $X$ and $Y$ been independent, $f_{X,Y}(x, y) = f_X(x)f_Y(y)$ would simplify $f_{X \mid Y}(x \mid y)$ back to $f_X(x)$.
+
+---
+
+# Conclusion
+
+Across both discrete and continuous settings, our simulation experiments confirm the core theorems of Module 7:
+
+* **Independence vs. Dependence:** Independent variables satisfy $p_{X,Y}(x, y) = p_X(x)p_Y(y)$ and exhibit invariant conditional distributions ($p_{X \mid Y}(x \mid y) = p_X(x)$), whereas dependent variables show systematic shifts in location and spread upon conditioning.
+* **Additive Properties:** For independent random variables, expectations and variances add linearly ($E[X + Y] = E[X] + E[Y]$ and $\text{Var}(X + Y) = \text{Var}(X) + \text{Var}(Y)$), and sums of independent normal variables preserve normality.
+* **Conditioning Formula:** Dividing the joint PMF or PDF by the marginal distribution of the conditioning variable properly renormalizes the conditional slice into a valid probability distribution that quantifies updated uncertainty.
+
+---
+
+# References
+
+* All datasets analyzed in this report were generated synthetically using built-in base R pseudo-random number generators (`rbinom` and `rnorm`); no external datasets were used.
+* Course Notes and Lecture Materials, *APM1110: Probability and Probability Distributions — Module 7: Multivariate Probability Distributions, Independence, and Conditional Distributions*.
+* R Core Team. *R: A Language and Environment for Statistical Computing*. R Foundation for Statistical Computing, Vienna, Austria.
